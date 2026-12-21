@@ -1,97 +1,69 @@
-# GraphNet-Sentry 🛡️
-### Hybrid ResNet + GNN Intrusion Detection System for IoT
+# GraphNet-Sentry
 
-[![PyTorch](https://img.shields.io/badge/PyTorch-EE4C2C?style=for-the-badge&logo=pytorch&logoColor=white)](https://pytorch.org/)
-[![Network Security](https://img.shields.io/badge/Cybersecurity-IDS-blue?style=for-the-badge)](https://en.wikipedia.org/wiki/Intrusion_detection_system)
+Network intrusion detection with a hybrid of ResNet-50 and a graph neural network, in PyTorch. Each model labels a network flow record as attack or benign. The work is a set of Jupyter notebooks run on Kaggle.
 
-**GraphNet-Sentry** is a state-of-the-art **Hybrid Intrusion Detection System (NI-IDS)** designed to secure modern IoT ecosystems. It leverages a novel deep learning architecture that combines **ResNet-50** for spatial feature extraction with **Graph Neural Networks (GNN)** to capture complex topological dependencies in network traffic flows.
+## Results
 
-By transforming raw tabular network data into Multi-Channel Images, GraphNet-Sentry applies advanced Computer Vision techniques to cybersecurity, achieving near-perfect detection rates on modern datasets.
+Every number below is printed in a notebook in this repository.
 
----
+| Dataset | Rows scored | Accuracy | Attacks caught | Benign traffic recognized | Attack share |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| NF-ToN-IoT, held-out test split | 231,599 | 98.55% | 99.80% | 92.48% | 82.9% |
+| UNSW-NB15, validation split | 51,535 | 91.99% | 95.04% | 86.57% | 63.9% |
+| UNSW-NB15, simulated quantum layer, validation split | 51,535 | 91.66% | 93.58% | 88.26% | 63.9% |
 
-## 🚀 Key Features
+How to read them:
 
-*   **Hybrid Architecture**: Fuses the feature extraction power of **ResNet-50** (CNN) with the relational modeling of **GNNs** (Grapher module).
-*   **Tabular-to-Image Transformation**: Implements a high-throughput pipeline to convert 1D network flow vectors into 3-channel **64x64 images**, enabling the use of powerful vision backbones.
-*   **Latent Graph Construction**: Dynamically builds graphs in the feature space using k-Nearest Neighbors (k-NN) to model relationships between different traffic patterns.
-*   **Multi-Dataset Validation**: Benchmarked against **CICIOT-2023**, **UNSW-NB15**, and **TON-IoT** datasets.
+- **Accuracy alone is misleading on NF-ToN-IoT.** About 83% of the rows are attacks, so labeling everything an attack would already score about 83%. The benign column is the harder test: 2,985 of 39,690 benign flows were flagged as attacks.
+- **The UNSW-NB15 rows were also watched after every training epoch,** so treat those two results as validation scores, not test scores.
+- **There is no CICIoT-2023 result.** The files loaded in `ciciot-code.ipynb` contain only attack traffic (the notebook prints "Attack Rate: 100.00%"), so any accuracy from that run means nothing. An earlier version of this README listed 99.9%; that figure is withdrawn.
 
-## 📊 Performance Benchmarks
+## How it works
 
- GraphNet-Sentry consistently outperforms traditional ML baselines (Random Forest, SVM) and standard CNNs.
-
-| Dataset | Accuracy | Precision | Recall | F1-Score |
-| :--- | :---: | :---: | :---: | :---: |
-| **CICIOT-2023** | **99.9%** | 99.9% | 99.9% | 99.9% |
-| **UNSW-NB15** | **91.99%** | 92.61% | 95.04% | 93.81% |
-| **TON-IoT** | *In Progress* | - | - | - |
-
-*(Metrics based on binary classification: Attack vs. Benign)*
-
----
-
-## 🧠 Model Architecture
-
-The system operates in three main stages:
-
-1.  **Preprocessing**: Raw CSV traffic logs are cleaned, normalized (StandardScaler), and reshaped into `(Batch, 3, 64, 64)` tensors.
-2.  **Backbone (ResNet-50)**: Extracts hierarchical spatial features from the "traffic images".
-3.  **Grapher Module (GNN)**: 
-    *   Takes the feature map from the CNN bottleneck.
-    *   Constructs a graph where nodes are pixels/features and edges represent similarity (k-NN).
-    *   Aggregates neighbor information to refine feature representation.
-4.  **Classification Head**: A fully connected layer outputs the final probability (Benign/Attack).
+1. **Preprocessing.** Keep the numeric columns, standardize them, and pad each record with zeros into a `3 x 64 x 64` tensor so an image network can read it. NF-ToN-IoT has 10 features per record and UNSW-NB15 has 31, so most of the tensor is padding.
+2. **Backbone.** The stem and first three stages of ResNet-50, trained from scratch, followed by a 1x1 convolution that reduces 1,024 channels to 256.
+3. **Graph module.** Each position in the feature map becomes a node, linked to its 9 nearest neighbors in feature space. Neighbor features are max-pooled, joined with the node's own and added back through a residual connection.
+4. **Classifier.** Global average pooling and two linear layers with dropout.
 
 ```mermaid
 graph LR
-    A[Raw Traffic Data] --> B(Preprocessing & Image Conversion)
-    B --> C[ResNet-50 Backbones]
-    C --> D[GNN Grapher Module]
-    D --> E[Global Pooling & Classifier]
-    E --> F{Prediction}
+    A[Flow record] --> B[Standardize and pad to 3x64x64]
+    B --> C[ResNet-50, stages 1 to 3]
+    C --> D[Graph module, k = 9]
+    D --> E[Pooling and classifier]
+    E --> F{Attack or benign}
 ```
 
-## 🛠️ Installation
+Training uses AdamW at a learning rate of 1e-4, a batch size of 128, 15 epochs and a stratified 80/20 split.
 
-### Prerequisites
-*   Python 3.8+
-*   PyTorch (CUDA supported recommended)
+## Limitations
 
-### Setup
+- There is no classical baseline, such as a random forest, to compare against yet.
+- Each model is trained and scored on one dataset, so nothing here shows how it would do on another network.
+- The quantum layer runs on PennyLane's simulator with 4 qubits, not on quantum hardware.
+
+## Notebooks
+
+| File | What it does |
+| :--- | :--- |
+| `ton-iot-code.ipynb` | Trains and tests on NF-ToN-IoT |
+| `unsw-nb15-code.ipynb` | Trains and validates on UNSW-NB15 |
+| `unsw-nb15-qiskit.ipynb` | The UNSW-NB15 model with a simulated 4-qubit layer |
+| `ciciot-code.ipynb` | CICIoT-2023 training run on attack-only files, kept for reference |
+| `03-sensory591144e75a.ipynb` | A separate experiment: the same hybrid design on 4 classes of land-cover images |
+
+## Run it
+
+The notebooks look for their data under `/kaggle/input`, so the simplest way is to open one on Kaggle and attach the dataset it names. To run one locally, change the paths in its configuration cell.
+
 ```bash
-# Clone the repository
 git clone https://github.com/srikar0805/GraphNet-Sentry.git
 cd GraphNet-Sentry
-
-# Install dependencies
-pip install torch torchvision pandas numpy scikit-learn tqdm matplotlib seaborn
+pip install torch torchvision pandas pyarrow numpy scikit-learn tqdm matplotlib seaborn
 ```
 
-## 💻 Usage
+The quantum notebook also needs `pennylane`, and reads its IBM Cloud credentials from the `IBM_CLOUD_API_KEY` and `IBM_CLOUD_CRN` environment variables.
 
-The project is structured as a series of Jupyter Notebooks for reproducibility.
+## License
 
-1.  **CICIOT-2023**: Run `ciciot-code.ipynb` to train and evaluate on the massive CICIOT dataset.
-2.  **UNSW-NB15**: Run `unsw-nb15-code.ipynb` for benchmarking on the UNSW-NB15 dataset.
-
-*Note: Ensure you have the datasets downloaded and paths configured in the `CONFIGURATION` section of each notebook.*
-
-## 📂 Project Structure
-
-```
-GraphNet-Sentry/
-├── ciciot-code.ipynb       # Training pipeline for CICIOT-2023
-├── unsw-nb15-code.ipynb    # Training pipeline for UNSW-NB15
-├── ton-iot-code.ipynb      # Experiments on TON-IoT
-├── 03-sensory...ipynb      # Exploratory Data Analysis
-└── README.md               # Documentation
-```
-
-## 🤝 Contributing
-
-Contributions are welcome! Please fork the repository and submit a Pull Request.
-
-## 📄 License
-
-This project is open-source and available under the [MIT License](LICENSE).
+MIT
